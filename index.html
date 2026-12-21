@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DataDesk — ask your business anything</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0f1e;--surface:#141a30;--line:#232c4d;--ink:#eef1ff;--muted:#96a0c8;--violet:#8b7cff;--violet-soft:#b3a9ff;--cyan:#39d9e8;--good:#3ddc84;--warn:#ffb03f;}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:Inter,sans-serif;color:var(--ink);background:radial-gradient(800px 500px at 10% -10%,rgba(139,124,255,.14),transparent),radial-gradient(700px 400px at 100% 110%,rgba(57,217,232,.08),transparent),var(--bg)}
+h1,h2{font-family:'Space Grotesk',sans-serif}
+.mono{font-family:'JetBrains Mono',monospace}
+button{font-family:'Space Grotesk',sans-serif;cursor:pointer}
+header{position:sticky;top:0;z-index:50;background:rgba(11,15,30,.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.nav{max-width:1100px;margin:0 auto;padding:15px 24px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.logo{font-weight:700;font-size:19px;font-family:'Space Grotesk',sans-serif}
+.logo span{color:var(--violet)}
+main{max-width:1100px;margin:0 auto;padding:30px 24px 90px}
+h1{font-size:clamp(30px,4.5vw,44px);letter-spacing:-.02em;line-height:1.08}
+h1 em{color:var(--violet);font-style:normal}
+.lead{max-width:640px;color:var(--muted);font-size:15.5px;line-height:1.6;margin:12px 0 22px}
+.grid{display:grid;grid-template-columns:1fr 340px;gap:18px;align-items:start}
+@media(max-width:920px){.grid{grid-template-columns:1fr}}
+/* chat */
+.chat{background:var(--surface);border:1px solid var(--line);border-radius:20px;display:flex;flex-direction:column;min-height:540px}
+.msgs{flex:1;padding:20px;overflow-y:auto;max-height:560px}
+.msg{max-width:88%;margin-bottom:14px;animation:drop .3s}
+@keyframes drop{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.msg.user{margin-left:auto;background:var(--violet);color:#0d0a26;border-radius:16px 16px 4px 16px;padding:11px 15px;font-size:14px;font-weight:500}
+.msg.bot{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:16px 16px 16px 4px;padding:13px 16px;font-size:14px;line-height:1.6}
+.msg.bot .big{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:600;color:var(--violet-soft);display:block;margin:6px 0}
+.msg.bot table{border-collapse:collapse;margin:8px 0;font-size:12.5px;width:100%}
+.msg.bot td,.msg.bot th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
+.msg.bot td.num{text-align:right;font-family:'JetBrains Mono',monospace}
+.msg.bot .src{display:block;margin-top:8px;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--muted)}
+.toolcall{font-family:'JetBrains Mono',monospace;font-size:11.5px;background:#0d1226;border:1px solid var(--line);border-left:3px solid var(--cyan);border-radius:10px;padding:9px 12px;margin-bottom:10px;color:var(--cyan);animation:drop .3s;max-width:88%}
+.toolcall .cache{color:var(--good)}
+.toolcall .lat{color:var(--muted)}
+.inrow{display:flex;gap:10px;padding:14px;border-top:1px solid var(--line)}
+.inrow input{flex:1;border:1px solid var(--line);border-radius:999px;padding:12px 18px;background:var(--bg);color:var(--ink);font-size:14px;font-family:Inter}
+.inrow button{background:var(--violet);color:#0d0a26;border:none;border-radius:999px;padding:12px 24px;font-size:14px;font-weight:700}
+.sugg{display:flex;gap:8px;flex-wrap:wrap;padding:0 14px 14px}
+.sugg button{border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--muted);border-radius:999px;padding:7px 14px;font-size:12px}
+.sugg button:hover{border-color:var(--violet);color:var(--violet-soft)}
+/* side */
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}
+.panel h2{font-size:14px;margin-bottom:11px}
+.tool{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:7px 0;border-bottom:1px solid var(--line);color:var(--muted)}
+.tool:last-child{border:none}
+.tool .mono{color:var(--violet-soft);font-size:11.5px}
+.stat .v{font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:600;color:var(--cyan)}
+.stat .l{font-size:11.5px;color:var(--muted)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+footer{border-top:1px solid var(--line);padding:28px;text-align:center;font-size:14px;color:var(--muted)}
+footer a{color:var(--violet-soft);font-weight:700;text-decoration:none}
+.demo-badge{position:fixed;bottom:18px;left:18px;background:rgba(11,15,30,.9);border:1px solid var(--line);color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:11px;padding:8px 14px;border-radius:999px;z-index:80}
+.think{display:inline-block;color:var(--muted);font-size:13px}
+.think i{animation:blink 1s infinite;font-style:normal}
+.think i:nth-child(2){animation-delay:.2s}.think i:nth-child(3){animation-delay:.4s}
+@keyframes blink{50%{opacity:.2}}
+</style>
+</head>
+<body>
+<header><div class="nav">
+  <span class="logo">◆ Data<span>Desk</span> <span class="mono" style="font-size:11px;color:var(--muted);margin-left:8px">WalkWell Footcare · MCP server: fsg-amazon</span></span>
+  <span class="mono" style="font-size:11px;color:var(--good)">● connected · 3 tools exposed</span>
+</div></header>
+<main>
+  <h1>No dashboard. No SQL.<br><em>Just ask your business.</em></h1>
+  <p class="lead">An MCP server turns your live business data into tools an AI can call mid-conversation. Ask in plain English — and watch the actual tool calls it makes, including when the smart cache answers instead of the API.</p>
+
+  <div class="grid">
+    <div class="chat">
+      <div class="msgs" id="msgs">
+        <div class="msg bot">Hi — I'm wired to WalkWell's sales, ads and inventory through an MCP server. Ask me anything, or tap a suggestion below. You'll see every tool call I make.</div>
+      </div>
+      <div class="sugg" id="sugg"></div>
+      <div class="inrow">
+        <input id="q" placeholder="e.g. how did we do last week?" onkeydown="if(event.key==='Enter')ask()">
+        <button onclick="ask()">Ask</button>
+      </div>
+    </div>
+    <div>
+      <div class="panel">
+        <h2>Exposed MCP tools</h2>
+        <div class="tool"><span class="mono">get_sales_summary</span><span>sales, units, sessions by range</span></div>
+        <div class="tool"><span class="mono">get_inventory</span><span>FBA snapshot + weeks of cover</span></div>
+        <div class="tool"><span class="mono">get_ads_summary</span><span>spend, ROAS, ACoS by range</span></div>
+      </div>
+      <div class="panel">
+        <h2>Session stats</h2>
+        <div class="stats">
+          <div class="stat"><div class="v" id="sCalls">0</div><div class="l">tool calls</div></div>
+          <div class="stat"><div class="v" id="sCache">0</div><div class="l">cache hits (free + instant)</div></div>
+          <div class="stat"><div class="v" id="sLat">—</div><div class="l">avg answer time</div></div>
+          <div class="stat"><div class="v" id="sSaved">$0.00</div><div class="l">API cost avoided</div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Why this matters</h2>
+        <div class="tool" style="display:block;color:var(--muted);font-size:13px;line-height:1.6">
+          The question "how did we do last week?" normally means someone opens 3 dashboards.
+          Here it's one sentence — answered from live APIs, cached 6h so repeats cost nothing,
+          and available to anyone on the team who can type.</div>
+      </div>
+    </div>
+  </div>
+</main>
+<footer>Demo built by Ronric Manguiat — simulated data, real MCP architecture · <a href="https://portfolio-website-five-delta-67.vercel.app/#contact">Get an MCP server →</a></footer>
+<span class="demo-badge">live demo — simulated data</span>
+<script>
+const $=id=>document.getElementById(id);
+function rng(seed){return function(){seed=(seed*9301+49297)%233280;return seed/233280}}
+const r=rng(777);
+const f$=n=>"$"+n.toLocaleString(undefined,{maximumFractionDigits:0});
+let calls=0,cacheHits=0,lats=[];
+const cache={};
+function stats(){$("sCalls").textContent=calls;$("sCache").textContent=cacheHits;
+ $("sLat").textContent=lats.length?(lats.reduce((a,b)=>a+b,0)/lats.length/1000).toFixed(1)+"s":"—";
+ $("sSaved").textContent="$"+(cacheHits*0.04).toFixed(2)}
+
+const SUGGS=["How did we do last week?","Are we at risk of a stockout?","Is advertising actually profitable?","Compare this week to last week","How did we do last week?"];
+$("sugg").innerHTML=[...new Set(SUGGS)].map(s=>`<button onclick="$('q').value='${s}';ask()">${s}</button>`).join("");
+
+function addUser(t){const d=document.createElement("div");d.className="msg user";d.textContent=t;$("msgs").appendChild(d);scroll()}
+function addTool(name,args,cached,ms){const d=document.createElement("div");d.className="toolcall";
+ d.innerHTML=`→ ${name}(${args}) ${cached?'<span class="cache">· CACHE HIT (0ms, $0)</span>':`<span class="lat">· live API ${ms}ms</span>`}`;
+ $("msgs").appendChild(d);scroll()}
+function addBot(html){const d=document.createElement("div");d.className="msg bot";d.innerHTML=html;$("msgs").appendChild(d);scroll();return d}
+function scroll(){const m=$("msgs");m.scrollTop=m.scrollHeight}
+const sleep=ms=>new Promise(res=>setTimeout(res,ms));
+
+function callTool(name,args){calls++;
+ const key=name+args;
+ if(cache[key]){cacheHits++;addTool(name,args,true,0);stats();return cache[key]}
+ const ms=400+Math.floor(r()*900);
+ addTool(name,args,false,ms);
+ let out;
+ if(name==="get_sales_summary"){const s=34000*(0.85+r()*0.3);out={sales:s,units:Math.round(s/19),sessions:Math.round(s/19*11),prior:34000*(0.85+r()*0.3)}}
+ if(name==="get_ads_summary"){const sp=6800*(0.9+r()*0.2);out={spend:sp,adSales:sp*(4.4+r()*1.1)}}
+ if(name==="get_inventory"){out=[["Metatarsal Pads",11],["Neuroma Pads",6],["Heel Wedges",2],["Arch Sleeves",9],["Toe Separators",11],["Night Splint",5]]}
+ cache[key]=out;stats();return out}
+
+async function think(){const d=addBot('<span class="think">thinking <i>●</i><i>●</i><i>●</i></span>');await sleep(500);return d}
+
+async function ask(){
+ const q=$("q").value.trim();if(!q)return;$("q").value="";
+ addUser(q);const t0=Date.now();
+ const d=await think();
+ const lq=q.toLowerCase();
+ if(/stock|inventory|run out|restock/.test(lq)){
+  const inv=callTool("get_inventory",'brand:"walkwell"');await sleep(700);
+  d.innerHTML=`Two SKUs need attention:<table><tr><th>Product</th><th class="num">Weeks of cover</th></tr>
+   ${inv.map(([p,w])=>`<tr><td>${p}</td><td class="num" style="color:${w<3?'#ff5f6e':w<7?'#ffb03f':'#3ddc84'}">${w}w</td></tr>`).join("")}</table>
+   <b>Heel Wedges at 2 weeks</b> is the urgent one — at current velocity it stocks out before Black Friday demand peaks. Recommended send: 1,240 units.
+   <span class="src">source: get_inventory · FBA snapshot, cached 6h</span>`;
+ }else if(/ad|advertis|roas|acos|profit/.test(lq)){
+  const a=callTool("get_ads_summary",'range:"last_30d"');await sleep(400);
+  const s=callTool("get_sales_summary",'range:"last_30d"');await sleep(700);
+  d.innerHTML=`Yes — comfortably. Last 30 days:<span class="big">${(a.adSales/a.spend).toFixed(1)}× ROAS</span>
+   ${f$(a.spend)} spend returned ${f$(a.adSales)} in ad sales (ACoS ${(a.spend/a.adSales*100).toFixed(0)}%).
+   Against total sales of ${f$(s.sales)} that's a ${(a.spend/s.sales*100).toFixed(0)}% TACoS — under the 22% ceiling, and organic share is ${((1-a.adSales/s.sales)*100).toFixed(0)}%.
+   <span class="src">sources: get_ads_summary + get_sales_summary · Ads API + SP-API</span>`;
+ }else if(/compare|vs|versus/.test(lq)){
+  const a=callTool("get_sales_summary",'range:"this_week"');await sleep(350);
+  const b=callTool("get_sales_summary",'range:"last_week"');await sleep(700);
+  const d1=(a.sales-b.sales)/b.sales*100;
+  d.innerHTML=`This week vs last:<table><tr><th></th><th class="num">This wk</th><th class="num">Last wk</th><th class="num">Δ</th></tr>
+   <tr><td>Sales</td><td class="num">${f$(a.sales)}</td><td class="num">${f$(b.sales)}</td><td class="num" style="color:${d1>=0?'#3ddc84':'#ff5f6e'}">${d1>=0?"+":""}${d1.toFixed(1)}%</td></tr>
+   <tr><td>Units</td><td class="num">${a.units}</td><td class="num">${b.units}</td><td class="num">${((a.units-b.units)/b.units*100).toFixed(1)}%</td></tr></table>
+   Keep in mind the last 2 days are preliminary — Amazon restates them in ~2 days.
+   <span class="src">source: get_sales_summary ×2 · SP-API</span>`;
+ }else{
+  const s=callTool("get_sales_summary",'range:"last_week"');await sleep(700);
+  const wow=(s.sales-s.prior)/s.prior*100;
+  d.innerHTML=`Last week WalkWell did:<span class="big">${f$(s.sales)}</span>
+   ${s.units.toLocaleString()} units across ${s.sessions.toLocaleString()} sessions (${(s.units/s.sessions*100).toFixed(1)}% conversion) — ${wow>=0?"up":"down"} ${Math.abs(wow).toFixed(1)}% on the week before.
+   Want the per-product split or the ads view?
+   <span class="src">source: get_sales_summary · SP-API Sales &amp; Traffic, cached 6h</span>`;
+ }
+ lats.push(Date.now()-t0);stats()}
+</script>
+</body>
+</html>
