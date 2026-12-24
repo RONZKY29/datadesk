@@ -65,7 +65,7 @@ footer a{color:var(--violet-soft);font-weight:700;text-decoration:none}
 <header><div class="nav">
   <span class="logo">◆ Data<span>Desk</span> <span class="mono" style="font-size:11px;color:var(--muted);margin-left:8px">WalkWell Footcare · MCP server: fsg-amazon</span></span>
   <span style="display:flex;gap:12px;align-items:center">
-    <span class="mono" style="font-size:11px;color:var(--good)">● connected · 3 tools exposed</span>
+    <span class="mono" id="modeBadge" style="font-size:11px;color:var(--good)">● connected · 3 tools exposed</span>
     <button onclick="resetSession()" class="mono" style="background:none;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:6px 12px;font-size:10.5px">↺ reset session</button>
   </span>
 </div></header>
@@ -195,10 +195,31 @@ const pct=(a,b)=>((a-b)/b*100);
 const dcol=v=>`style="color:${v>=0?"#3ddc84":"#ff5f6e"}"`;
 const sign=v=>(v>=0?"+":"")+v.toFixed(1)+"%";
 
+/* ---------- hub live mode: genuine model-based tool selection ---------- */
+const HUB="https://portfolio-website-five-delta-67.vercel.app";
+let hubMode=null; // null=unknown, true=live model, false=local engine
+async function askHub(q,d,t0){
+ const res=await fetch(HUB+"/api/datadesk",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:q})});
+ const data=await res.json();
+ if(res.status===503||data.mode==="local"){hubMode=false;paintMode();return false}
+ if(!res.ok){d.innerHTML=`⚠ ${data.error||"hub error"} — falling back to the local engine for this question.`;return true}
+ hubMode=true;paintMode();
+ (data.trace||[]).forEach(t=>{S.calls++;addTool(t.tool,JSON.stringify(t.args||{}),false,t.ms)});
+ if(data.cached){S.cacheHits++;addTool("hub_cache","6h TTL",true,0)}
+ d.innerHTML=`${data.answer.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/\n/g,"<br>")}
+  <span class="src">mode: live model loop on the central hub · ${data.cached?"served from hub cache":"tools executed server-side"} · ${data.ms||0}ms</span>`;
+ S.lats.push(Date.now()-t0);stats();persist();return true}
+function paintMode(){const b=$("modeBadge");if(!b)return;
+ if(hubMode===true){b.textContent="● hub: live model loop · 3 tools";b.style.color="var(--good)"}
+ if(hubMode===false){b.textContent="● local deterministic engine · 3 tools";b.style.color="var(--warn)"}}
+
 /* ---------- the answer engine ---------- */
 async function ask(preset){
  const q=(preset||$("q").value).trim();if(!q)return;$("q").value="";
  addUser(q);const t0=Date.now();const d=await think();
+ if(hubMode!==false){
+  try{const handled=await askHub(q,d,t0);if(handled)return}catch(e){hubMode=false;paintMode()}
+ }
  const lq=q.toLowerCase();
  const rg=parseRange(lq);
  const prior={a:rg.a+(rg.a-rg.b+1),b:rg.a+1,label:"prior_period"};
