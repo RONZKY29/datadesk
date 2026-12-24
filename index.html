@@ -64,7 +64,10 @@ footer a{color:var(--violet-soft);font-weight:700;text-decoration:none}
 <body>
 <header><div class="nav">
   <span class="logo">◆ Data<span>Desk</span> <span class="mono" style="font-size:11px;color:var(--muted);margin-left:8px">WalkWell Footcare · MCP server: fsg-amazon</span></span>
-  <span class="mono" style="font-size:11px;color:var(--good)">● connected · 3 tools exposed</span>
+  <span style="display:flex;gap:12px;align-items:center">
+    <span class="mono" style="font-size:11px;color:var(--good)">● connected · 3 tools exposed</span>
+    <button onclick="resetSession()" class="mono" style="background:none;border:1px solid var(--line);color:var(--muted);border-radius:999px;padding:6px 12px;font-size:10.5px">↺ reset session</button>
+  </span>
 </div></header>
 <main>
   <h1>No dashboard. No SQL.<br><em>Just ask your business.</em></h1>
@@ -111,75 +114,160 @@ footer a{color:var(--violet-soft);font-weight:700;text-decoration:none}
 <span class="demo-badge">live demo — simulated data</span>
 <script>
 const $=id=>document.getElementById(id);
-function rng(seed){return function(){seed=(seed*9301+49297)%233280;return seed/233280}}
-const r=rng(777);
-const f$=n=>"$"+n.toLocaleString(undefined,{maximumFractionDigits:0});
-let calls=0,cacheHits=0,lats=[];
-const cache={};
-function stats(){$("sCalls").textContent=calls;$("sCache").textContent=cacheHits;
- $("sLat").textContent=lats.length?(lats.reduce((a,b)=>a+b,0)/lats.length/1000).toFixed(1)+"s":"—";
- $("sSaved").textContent="$"+(cacheHits*0.04).toFixed(2)}
+const f$=n=>"$"+Math.round(n).toLocaleString();
+const sleep=ms=>new Promise(res=>setTimeout(res,ms));
 
-const SUGGS=["How did we do last week?","Are we at risk of a stockout?","Is advertising actually profitable?","Compare this week to last week","How did we do last week?"];
-$("sugg").innerHTML=[...new Set(SUGGS)].map(s=>`<button onclick="$('q').value='${s}';ask()">${s}</button>`).join("");
+/* ---------- deterministic world: one dataset every tool reads ---------- */
+function rng(seed){return function(){seed=(seed*9301+49297)%233280;return seed/233280}}
+const PRODUCTS=[
+ ["Metatarsal Pads (2-pack)",.24,19],["Neuroma Pads",.20,19],["Heel Wedges",.18,19],
+ ["Arch Support Sleeves",.14,19],["Gel Toe Separators",.13,17],["Plantar Night Splint",.11,29]];
+const DAYS=120, world=(()=>{const r=rng(4242);const days=[];
+ for(let i=DAYS;i>=0;i--){ // i = days ago
+  const dow=(new Date(Date.now()-i*864e5)).getDay();
+  const wk=(dow===0||dow===6)?1.22:1;                  // weekend lift
+  const season=1+((DAYS-i)/DAYS)*0.18;                 // gentle growth
+  const base=252*wk*season*(0.88+r()*0.24);
+  const prods=PRODUCTS.map(([n,share,price])=>{
+   const u=Math.max(1,Math.round(base*share*(0.85+r()*0.3)));
+   return {n,u,s:u*price}});
+  const units=prods.reduce((a,p)=>a+p.u,0), sales=prods.reduce((a,p)=>a+p.s,0);
+  const sessions=Math.round(units*(10.2+r()*2.2));
+  const spend=sales*(0.15+r()*0.035), adSales=spend*(4.6+r()*1.3);
+  days.push({ago:i,prods,units,sales,sessions,spend,adSales});}
+ const stock={"Metatarsal Pads (2-pack)":2050,"Neuroma Pads":820,"Heel Wedges":240,
+  "Arch Support Sleeves":1130,"Gel Toe Separators":1480,"Plantar Night Splint":610};
+ return {days,stock}})();
+const day=a=>world.days.find(d=>d.ago===a);
+function span(a,b){ // days ago a..b inclusive (a>=b)
+ const ds=world.days.filter(d=>d.ago<=a&&d.ago>=b);
+ const agg={units:0,sales:0,sessions:0,spend:0,adSales:0,prods:{}};
+ for(const d of ds){agg.units+=d.units;agg.sales+=d.sales;agg.sessions+=d.sessions;agg.spend+=d.spend;agg.adSales+=d.adSales;
+  for(const p of d.prods){agg.prods[p.n]=agg.prods[p.n]||{u:0,s:0};agg.prods[p.n].u+=p.u;agg.prods[p.n].s+=p.s}}
+ agg.daysN=ds.length;return agg}
+
+/* ---------- ranges ---------- */
+function parseRange(q){
+ const m=q.match(/last\s+(\d+)\s*(day|week)/);
+ if(m){const n=+m[1]*(m[2]==="week"?7:1);return{label:`last_${n}d`,a:n,b:1,name:`the last ${n} days`}}
+ if(/yesterday/.test(q))return{label:"yesterday",a:1,b:1,name:"yesterday"};
+ if(/today/.test(q))return{label:"today",a:0,b:0,name:"today (preliminary)",prelim:true};
+ if(/this\s+week/.test(q))return{label:"this_week",a:7,b:1,name:"this week"};
+ if(/last\s+week/.test(q))return{label:"last_week",a:14,b:8,name:"last week"};
+ if(/this\s+month/.test(q)){const dom=new Date().getDate();return{label:"this_month",a:dom,b:1,name:"this month so far"}}
+ if(/last\s+month/.test(q)){const dom=new Date().getDate();return{label:"last_month",a:dom+30,b:dom+1,name:"last month"}}
+ if(/30/.test(q))return{label:"last_30d",a:30,b:1,name:"the last 30 days"};
+ return{label:"last_7d",a:7,b:1,name:"the last 7 days"}}
+const prodIn=q=>PRODUCTS.map(p=>p[0]).find(n=>q.includes(n.split(" ")[0].toLowerCase()));
+
+/* ---------- session: stats + cache (6h TTL), persisted ---------- */
+let S=JSON.parse(localStorage.getItem("dd_stats")||'{"calls":0,"cacheHits":0,"lats":[]}');
+const cache=JSON.parse(localStorage.getItem("dd_cache")||"{}");
+function persist(){localStorage.setItem("dd_stats",JSON.stringify(S));localStorage.setItem("dd_cache",JSON.stringify(cache))}
+function stats(){$("sCalls").textContent=S.calls;$("sCache").textContent=S.cacheHits;
+ $("sLat").textContent=S.lats.length?(S.lats.reduce((a,b)=>a+b,0)/S.lats.length/1000).toFixed(1)+"s":"—";
+ $("sSaved").textContent="$"+(S.cacheHits*0.04).toFixed(2)}
+function resetSession(){localStorage.removeItem("dd_stats");localStorage.removeItem("dd_cache");
+ S={calls:0,cacheHits:0,lats:[]};for(const k in cache)delete cache[k];stats();
+ $("msgs").innerHTML='<div class="msg bot">Session reset — cache cleared, stats zeroed. Ask me anything.</div>'}
+stats();
 
 function addUser(t){const d=document.createElement("div");d.className="msg user";d.textContent=t;$("msgs").appendChild(d);scroll()}
 function addTool(name,args,cached,ms){const d=document.createElement("div");d.className="toolcall";
- d.innerHTML=`→ ${name}(${args}) ${cached?'<span class="cache">· CACHE HIT (0ms, $0)</span>':`<span class="lat">· live API ${ms}ms</span>`}`;
+ d.innerHTML=`→ ${name}(${args}) ${cached?'<span class="cache">· CACHE HIT (0ms, $0 — 6h TTL)</span>':`<span class="lat">· live API ${ms}ms</span>`}`;
  $("msgs").appendChild(d);scroll()}
 function addBot(html){const d=document.createElement("div");d.className="msg bot";d.innerHTML=html;$("msgs").appendChild(d);scroll();return d}
 function scroll(){const m=$("msgs");m.scrollTop=m.scrollHeight}
-const sleep=ms=>new Promise(res=>setTimeout(res,ms));
 
-function callTool(name,args){calls++;
- const key=name+args;
- if(cache[key]){cacheHits++;addTool(name,args,true,0);stats();return cache[key]}
- const ms=400+Math.floor(r()*900);
- addTool(name,args,false,ms);
- let out;
- if(name==="get_sales_summary"){const s=34000*(0.85+r()*0.3);out={sales:s,units:Math.round(s/19),sessions:Math.round(s/19*11),prior:34000*(0.85+r()*0.3)}}
- if(name==="get_ads_summary"){const sp=6800*(0.9+r()*0.2);out={spend:sp,adSales:sp*(4.4+r()*1.1)}}
- if(name==="get_inventory"){out=[["Metatarsal Pads",11],["Neuroma Pads",6],["Heel Wedges",2],["Arch Sleeves",9],["Toe Separators",11],["Night Splint",5]]}
- cache[key]=out;stats();return out}
+const rlat=rng(99);
+function callTool(name,args,fn){S.calls++;
+ const key=name+args, now=Date.now();
+ if(cache[key]&&now-cache[key].t<6*3600e3){S.cacheHits++;addTool(name,args,true,0);stats();persist();return cache[key].v}
+ const ms=380+Math.floor(rlat()*820);addTool(name,args,false,ms);
+ const v=fn();cache[key]={v,t:now};stats();persist();return v}
+const tSales=rg=>callTool("get_sales_summary",`range:"${rg.label}"`,()=>span(rg.a,rg.b));
+const tAds=rg=>callTool("get_ads_summary",`range:"${rg.label}"`,()=>span(rg.a,rg.b));
+const tInv=()=>callTool("get_inventory",'brand:"walkwell"',()=>{
+ const wk=span(7,1);return PRODUCTS.map(([n])=>{const u=wk.prods[n].u;return [n,Math.max(1,Math.round(world.stock[n]/u*10)/10)]})});
 
-async function think(){const d=addBot('<span class="think">thinking <i>●</i><i>●</i><i>●</i></span>');await sleep(500);return d}
+async function think(){const d=addBot('<span class="think">thinking <i>●</i><i>●</i><i>●</i></span>');await sleep(450);return d}
+const pct=(a,b)=>((a-b)/b*100);
+const dcol=v=>`style="color:${v>=0?"#3ddc84":"#ff5f6e"}"`;
+const sign=v=>(v>=0?"+":"")+v.toFixed(1)+"%";
 
-async function ask(){
- const q=$("q").value.trim();if(!q)return;$("q").value="";
- addUser(q);const t0=Date.now();
- const d=await think();
+/* ---------- the answer engine ---------- */
+async function ask(preset){
+ const q=(preset||$("q").value).trim();if(!q)return;$("q").value="";
+ addUser(q);const t0=Date.now();const d=await think();
  const lq=q.toLowerCase();
- if(/stock|inventory|run out|restock/.test(lq)){
-  const inv=callTool("get_inventory",'brand:"walkwell"');await sleep(700);
-  d.innerHTML=`Two SKUs need attention:<table><tr><th>Product</th><th class="num">Weeks of cover</th></tr>
+ const rg=parseRange(lq);
+ const prior={a:rg.a+(rg.a-rg.b+1),b:rg.a+1,label:"prior_period"};
+
+ if(/^(hi|hello|hey|thanks|thank you|salamat)\b/.test(lq)){
+  d.innerHTML=`Happy to help. Ask about <b>sales</b>, a <b>per-product split</b>, <b>advertising ROAS/ACoS</b>, <b>inventory & stockouts</b>, or <b>comparisons</b> — any date range like "last 14 days" or "this month".`;
+ }else if(/what can|help|how do|capab|what do you/.test(lq)){
+  d.innerHTML=`I can answer from three live tools:<table>
+   <tr><td class="mono">get_sales_summary</td><td>sales, units, sessions, conversion — any range</td></tr>
+   <tr><td class="mono">get_ads_summary</td><td>spend, ad sales, ROAS, ACoS, TACoS</td></tr>
+   <tr><td class="mono">get_inventory</td><td>stock, weeks of cover, stockout risk</td></tr></table>
+   Try: <i>"split last week by product"</i>, <i>"is advertising profitable this month?"</i>, <i>"compare last 14 days to the prior 14"</i>.`;
+ }else if(/stock|inventory|run out|restock|cover/.test(lq)){
+  const inv=tInv();await sleep(650);
+  const risky=inv.filter(([,w])=>w<3);
+  d.innerHTML=`${risky.length?`<b>${risky.length} SKU${risky.length>1?"s":""} below 3 weeks of cover.</b>`:"Inventory is healthy — nothing under 3 weeks of cover."}<table><tr><th>Product</th><th class="num">Weeks of cover</th></tr>
    ${inv.map(([p,w])=>`<tr><td>${p}</td><td class="num" style="color:${w<3?'#ff5f6e':w<7?'#ffb03f':'#3ddc84'}">${w}w</td></tr>`).join("")}</table>
-   <b>Heel Wedges at 2 weeks</b> is the urgent one — at current velocity it stocks out before Black Friday demand peaks. Recommended send: 1,240 units.
-   <span class="src">source: get_inventory · FBA snapshot, cached 6h</span>`;
- }else if(/ad|advertis|roas|acos|profit/.test(lq)){
-  const a=callTool("get_ads_summary",'range:"last_30d"');await sleep(400);
-  const s=callTool("get_sales_summary",'range:"last_30d"');await sleep(700);
-  d.innerHTML=`Yes — comfortably. Last 30 days:<span class="big">${(a.adSales/a.spend).toFixed(1)}× ROAS</span>
-   ${f$(a.spend)} spend returned ${f$(a.adSales)} in ad sales (ACoS ${(a.spend/a.adSales*100).toFixed(0)}%).
-   Against total sales of ${f$(s.sales)} that's a ${(a.spend/s.sales*100).toFixed(0)}% TACoS — under the 22% ceiling, and organic share is ${((1-a.adSales/s.sales)*100).toFixed(0)}%.
-   <span class="src">sources: get_ads_summary + get_sales_summary · Ads API + SP-API</span>`;
- }else if(/compare|vs|versus/.test(lq)){
-  const a=callTool("get_sales_summary",'range:"this_week"');await sleep(350);
-  const b=callTool("get_sales_summary",'range:"last_week"');await sleep(700);
-  const d1=(a.sales-b.sales)/b.sales*100;
-  d.innerHTML=`This week vs last:<table><tr><th></th><th class="num">This wk</th><th class="num">Last wk</th><th class="num">Δ</th></tr>
-   <tr><td>Sales</td><td class="num">${f$(a.sales)}</td><td class="num">${f$(b.sales)}</td><td class="num" style="color:${d1>=0?'#3ddc84':'#ff5f6e'}">${d1>=0?"+":""}${d1.toFixed(1)}%</td></tr>
-   <tr><td>Units</td><td class="num">${a.units}</td><td class="num">${b.units}</td><td class="num">${((a.units-b.units)/b.units*100).toFixed(1)}%</td></tr></table>
-   Keep in mind the last 2 days are preliminary — Amazon restates them in ~2 days.
-   <span class="src">source: get_sales_summary ×2 · SP-API</span>`;
- }else{
-  const s=callTool("get_sales_summary",'range:"last_week"');await sleep(700);
-  const wow=(s.sales-s.prior)/s.prior*100;
-  d.innerHTML=`Last week WalkWell did:<span class="big">${f$(s.sales)}</span>
-   ${s.units.toLocaleString()} units across ${s.sessions.toLocaleString()} sessions (${(s.units/s.sessions*100).toFixed(1)}% conversion) — ${wow>=0?"up":"down"} ${Math.abs(wow).toFixed(1)}% on the week before.
+   ${risky.length?`At current velocity <b>${risky[0][0]}</b> stocks out first — recommended replenishment: ${Math.round(span(7,1).prods[risky[0][0]].u*6/10)*10} units.`:""}
+   <span class="src">source: get_inventory · FBA snapshot + 7-day velocity · cached 6h</span>`;
+ }else if(/ad|advertis|roas|acos|tacos|ppc/.test(lq)){
+  const a=tAds(rg);await sleep(350);const sa=tSales(rg);await sleep(600);
+  const roas=a.adSales/a.spend, acos=a.spend/a.adSales*100, tacos=a.spend/sa.sales*100;
+  d.innerHTML=`${roas>=4?"Yes — comfortably.":"It's holding, but watch it."} For ${rg.name}:<span class="big">${roas.toFixed(1)}× ROAS</span>
+   ${f$(a.spend)} spend returned ${f$(a.adSales)} in ad sales (ACoS ${acos.toFixed(0)}%). Against total sales of ${f$(sa.sales)} that's ${tacos.toFixed(0)}% TACoS, and organic share is ${((1-a.adSales/sa.sales)*100).toFixed(0)}%.
+   <span class="src">sources: get_ads_summary + get_sales_summary · range ${rg.label}</span>`;
+ }else if(/compare|vs|versus|against/.test(lq)){
+  const a=tSales(rg);await sleep(300);const b=tSales(prior);await sleep(600);
+  const rows=[["Sales",f$(a.sales),f$(b.sales),pct(a.sales,b.sales)],["Units",a.units.toLocaleString(),b.units.toLocaleString(),pct(a.units,b.units)],["Sessions",a.sessions.toLocaleString(),b.sessions.toLocaleString(),pct(a.sessions,b.sessions)],["Conversion",(a.units/a.sessions*100).toFixed(1)+"%",(b.units/b.sessions*100).toFixed(1)+"%",pct(a.units/a.sessions,b.units/b.sessions)]];
+  d.innerHTML=`${rg.name[0].toUpperCase()+rg.name.slice(1)} vs the ${a.daysN} days before:<table><tr><th></th><th class="num">Current</th><th class="num">Prior</th><th class="num">Δ</th></tr>
+   ${rows.map(([l,x,y,p])=>`<tr><td>${l}</td><td class="num">${x}</td><td class="num">${y}</td><td class="num" ${dcol(p)}>${sign(p)}</td></tr>`).join("")}</table>
+   The last 2 days are preliminary — Amazon restates them in ~2 days.
+   <span class="src">source: get_sales_summary ×2 · ${rg.label} vs prior</span>`;
+ }else if(/split|by product|per.product|breakdown|best|worst|top/.test(lq)){
+  const sa=tSales(rg);await sleep(650);
+  const rows=Object.entries(sa.prods).sort((x,y)=>y[1].s-x[1].s);
+  const want=/worst/.test(lq)?rows[rows.length-1]:rows[0];
+  const lead=/best|top|worst/.test(lq)?`<b>${want[0]}</b> — ${f$(want[1].s)} on ${want[1].u.toLocaleString()} units ${/worst/.test(lq)?"(slowest line)":"(top seller)"} for ${rg.name}.`:`Per-product, ${rg.name}:`;
+  d.innerHTML=`${lead}<table><tr><th>Product</th><th class="num">Sales</th><th class="num">Units</th><th class="num">Share</th></tr>
+   ${rows.map(([n,v])=>`<tr><td>${n}</td><td class="num">${f$(v.s)}</td><td class="num">${v.u.toLocaleString()}</td><td class="num">${(v.s/sa.sales*100).toFixed(0)}%</td></tr>`).join("")}</table>
+   <span class="src">source: get_sales_summary · range ${rg.label}, grouped by ASIN</span>`;
+ }else if(prodIn(lq)){
+  const name=prodIn(lq);const sa=tSales(rg);await sleep(600);
+  const p=sa.prods[name], shareNow=p.s/sa.sales*100;
+  d.innerHTML=`<b>${name}</b>, ${rg.name}:<span class="big">${f$(p.s)}</span>
+   ${p.u.toLocaleString()} units — ${shareNow.toFixed(0)}% of brand sales. Weeks of cover: ${Math.round(world.stock[name]/(span(7,1).prods[name].u)*10)/10}w.
+   <span class="src">sources: get_sales_summary + get_inventory</span>`;
+ }else if(/session|conversion|traffic|cvr/.test(lq)){
+  const sa=tSales(rg);await sleep(650);
+  d.innerHTML=`Traffic for ${rg.name}:<span class="big">${sa.sessions.toLocaleString()} sessions</span>
+   ${sa.units.toLocaleString()} units → <b>${(sa.units/sa.sessions*100).toFixed(1)}% conversion</b>. ${(sa.units/sa.sessions*100)>8.5?"Above":"Near"} the category's ~8% bar.
+   <span class="src">source: get_sales_summary · SP-API Sales &amp; Traffic</span>`;
+ }else if(/sales|revenue|how did we|how are we|numbers|do (this|last)/.test(lq)||rg.label!=="last_7d"){
+  const sa=tSales(rg);await sleep(300);const pb=tSales(prior);await sleep(550);
+  const wow=pct(sa.sales,pb.sales);
+  d.innerHTML=`For ${rg.name} WalkWell did:<span class="big">${f$(sa.sales)}</span>
+   ${sa.units.toLocaleString()} units across ${sa.sessions.toLocaleString()} sessions (${(sa.units/sa.sessions*100).toFixed(1)}% conversion) — <span ${dcol(wow)}>${sign(wow)}</span> vs the prior period.${rg.prelim?" Today's data is preliminary.":""}
    Want the per-product split or the ads view?
-   <span class="src">source: get_sales_summary · SP-API Sales &amp; Traffic, cached 6h</span>`;
+   <span class="src">source: get_sales_summary · range ${rg.label} · cached 6h</span>`;
+ }else{
+  d.innerHTML=`I didn't catch a question I can answer from the data. I'm good at:<br>
+   • <i>"How did we do last week?"</i> · <i>"sales last 14 days"</i><br>
+   • <i>"Split this month by product"</i> · <i>"what's our best seller?"</i><br>
+   • <i>"Is advertising profitable?"</i> · <i>"are we at stockout risk?"</i><br>
+   • <i>"Compare this week to last week"</i>`;
  }
- lats.push(Date.now()-t0);stats()}
+ S.lats.push(Date.now()-t0);stats();persist()}
+
+const SUGGS=["How did we do last week?","Split last week by product","Are we at risk of a stockout?","Is advertising profitable this month?","Compare this week to last week","What's our best seller?"];
+$("sugg").innerHTML=SUGGS.map(s=>`<button onclick="ask('${s.replace(/'/g,"\\'")}')">${s}</button>`).join("");
 </script>
 </body>
 </html>
